@@ -10,6 +10,7 @@
 Ces réglages sont ceux de l’utilisateur : il pourrait les modifier, mais ils sont remis à chaque session et
 toutes les 90 minutes. Pour les imposer, utilisez les mêmes réglages côté ordinateur (verrous).
 """
+import hashlib
 import html
 import os
 import re
@@ -17,12 +18,11 @@ import xml.etree.ElementTree as ET
 
 from . import K_LGPO, K_WIN_EXPL, K_WIN_SYS, Extension, entier, vrai
 from ..annuaire import echapper_filtre, un
-from ..systeme import ErreurAgent, lancer, outil
+from ..systeme import STYLES_GNOME, ErreurAgent, fond_plasma, lancer, outil, style_fond
 
 K_DESK = r'Software\Policies\Microsoft\Windows\Control Panel\Desktop'
 K_CMD = r'Software\Policies\Microsoft\Windows\System'
 DRIVES = 'USER/Preferences/Drives/Drives.xml'
-STYLES_GNOME = ['centered', 'wallpaper', 'stretched', 'scaled', 'zoom', 'spanned']
 
 
 def _maison(p: str) -> str:
@@ -63,13 +63,15 @@ class BureauUtilisateur(Extension):
             image = self._image(ctx, r['fond'][0])
             if image:
                 uri = "'file://" + image + "'"
-                style = "'" + STYLES_GNOME[r['fond'][1] if 0 <= r['fond'][1] < 6 else 4] + "'"
+                style = "'" + STYLES_GNOME[style_fond(r['fond'][1])] + "'"
                 cles.update({'/org/gnome/desktop/background/picture-uri': uri, '/org/gnome/desktop/background/picture-uri-dark': uri,
                              '/org/gnome/desktop/background/picture-options': style, '/org/cinnamon/desktop/background/picture-uri': uri,
                              '/org/mate/desktop/background/picture-filename': "'" + image + "'"})
-                if outil('plasma-apply-wallpaperimage') and not ctx.simuler and mem.get('fond_kde') != image:
-                    lancer(['plasma-apply-wallpaperimage', image])
-                    mem['fond_kde'] = image
+                if outil('plasma-apply-wallpaperimage') and not ctx.simuler and mem.get('fond_kde') != f'{image}|{style_fond(r["fond"][1])}':
+                    if fond_plasma(image, r['fond'][1]):  # échec (Plasma pas prêt) : retenté au passage suivant
+                        mem['fond_kde'] = f'{image}|{style_fond(r["fond"][1])}'
+                    else:
+                        ctx.noter(self.nom, 'fond d’écran : Plasma ne répond pas, nouvel essai au prochain passage')
         for k, v in r.items():
             ctx.noter(self.nom, f'{k} : {v[0] if isinstance(v, tuple) else "oui" if v is True else v}')
         if ctx.simuler:
@@ -110,14 +112,27 @@ class BureauUtilisateur(Extension):
         if not chemin.startswith(('\\\\', '//')) or not ctx.annuaire:
             return None
         ext = os.path.splitext(chemin)[1].lower() or '.jpg'
-        dest = _maison(f'.cache/linux-gpo/fond{ext}')
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        dossier = _maison('.cache/linux-gpo')
+        os.makedirs(dossier, exist_ok=True)
+        tmp = os.path.join(dossier, 'fond.tmp')
+        anciens = [os.path.join(dossier, n) for n in os.listdir(dossier) if re.match(r'^fond(-[0-9a-f]{12})?\.\w+$', n) and n != 'fond.tmp']
         try:
-            ctx.annuaire.copier_fichier(chemin, dest + '.tmp')
-            os.replace(dest + '.tmp', dest)
+            ctx.annuaire.copier_fichier(chemin, tmp)
+            with open(tmp, 'rb') as fh:
+                empreinte = hashlib.sha256(fh.read()).hexdigest()[:12]
         except (ErreurAgent, OSError) as e:
             ctx.noter(self.nom, f'papier peint {chemin} : {e}')
-            return dest if os.path.exists(dest) else None
+            return max(anciens, key=os.path.getmtime) if anciens else None
+        # nom tiré du contenu : une nouvelle image publiée sous le même nom (fond.jpg) change le chemin, que Plasma et
+        # GNOME relisent alors
+        dest = os.path.join(dossier, f'fond-{empreinte}{ext}')
+        os.replace(tmp, dest)
+        for a in anciens:
+            if a != dest:
+                try:
+                    os.remove(a)
+                except OSError:
+                    pass
         return dest
 
 

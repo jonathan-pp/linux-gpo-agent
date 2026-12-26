@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
+import time
 
 journal = logging.getLogger('linux-gpo')
 
@@ -42,6 +44,75 @@ def lancer(cmd: list[str], entree: str | None = None, env: dict | None = None, d
 
 class ErreurAgent(Exception):
     pass
+
+
+# Affichage du fond d’écran : numéros du réglage « Style du papier peint » des GPO (WallpaperStyle) →
+# valeur GNOME (picture-options) et mode de remplissage de Plasma. 4 = remplir en rognant.
+STYLES_GNOME = ['centered', 'wallpaper', 'stretched', 'scaled', 'zoom', 'spanned']
+MODES_PLASMA = ['pad', 'tile', 'stretch', 'preserveAspectFit', 'preserveAspectCrop', 'preserveAspectCrop']
+STYLE_FOND = 4
+
+
+def style_fond(valeur) -> int:
+    return valeur if isinstance(valeur, int) and not isinstance(valeur, bool) and 0 <= valeur < len(STYLES_GNOME) else STYLE_FOND
+
+
+def bande_fond(valeur) -> dict:
+    """Bandes de l’affichage « ajuster » : {mode: 'couleur'|'flou', couleur: '#rrggbb'} (noir uni sans indication valable)."""
+    v = valeur if isinstance(valeur, dict) else {}
+    couleur = v.get('couleur')
+    return {'mode': 'flou' if v.get('mode') == 'flou' else 'couleur',
+            'couleur': couleur.lower() if isinstance(couleur, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', couleur) else '#000000'}
+
+
+# processus d’une session Plasma lancés avant plasmashell (noms tronqués à 15 caractères par le noyau)
+DEBUT_PLASMA = {'startplasma-way', 'startplasma-x11', 'plasma_session', 'ksmserver', 'kwin_wayland', 'kwin_x11', 'plasmashell'}
+
+
+def session_plasma() -> bool:
+    """Vrai si l’utilisateur courant a une session Plasma ouverte (ou en train de s’ouvrir)."""
+    uid = os.getuid()
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        try:
+            if os.stat('/proc/' + d).st_uid == uid:
+                with open(f'/proc/{d}/comm', encoding='utf-8') as fh:
+                    if fh.read().strip() in DEBUT_PLASMA:
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def plasma_pret(env: dict | None = None, attente: int = 90) -> bool:
+    """Attend que plasmashell réponde sur le bus de session : à l’ouverture de session, les services de l’utilisateur
+    démarrent avant lui et plasma-apply-wallpaperimage échouait (le fond n’arrivait qu’avec un gpupdate)."""
+    gdbus = outil('gdbus')
+    if not gdbus:
+        return True
+    fin = time.time() + attente
+    while True:
+        r = lancer([gdbus, 'call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus',
+                    '--method', 'org.freedesktop.DBus.NameHasOwner', 'org.kde.plasmashell'], env=env, delai=10)
+        if r.returncode == 0 and 'true' in r.stdout:
+            return True
+        if time.time() > fin:
+            return False
+        time.sleep(3)
+
+
+def fond_plasma(image: str, style: int, env: dict | None = None) -> bool:
+    """Fond d’écran de Plasma avec son mode d’affichage ; une version de Plasma sans --fill-mode garde l’image seule.
+    Faux s’il n’a pas pu être posé (à retenter au passage suivant) ; vrai sans session Plasma (rien à faire)."""
+    if not session_plasma():
+        return True
+    if not plasma_pret(env):
+        return False
+    r = lancer(['plasma-apply-wallpaperimage', '--fill-mode', MODES_PLASMA[style_fond(style)], image], env=env)
+    if r.returncode:
+        r = lancer(['plasma-apply-wallpaperimage', image], env=env)
+    return r.returncode == 0
 
 
 def os_release() -> dict:
