@@ -62,7 +62,7 @@ class Scripts(Extension):
                     ctx.f.ecrire(f'{UNITES}/{service}.service', f'[Unit]\nDescription=Script de GPO « {nom} »\n\n[Service]\n'
                                  f'Type=oneshot\nExecStart={script}\n', self.nom)
                     ctx.f.ecrire(f'{UNITES}/{service}.timer', f'[Unit]\nDescription=Script de GPO « {nom} » ({freq})\n\n[Timer]\n'
-                                 f'OnCalendar={freq}\nPersistent=true\nRandomizedDelaySec=5min\n\n[Install]\nWantedBy=timers.target\n',
+                                 f'OnCalendar={freq}\n' + ('OnActiveSec=20s\n' if freq == 'hourly' else '') + 'Persistent=true\nRandomizedDelaySec=5min\n\n[Install]\nWantedBy=timers.target\n',
                                  self.nom)
                     self.unites.append(service + '.timer')
                 elif os.path.isdir(chemin(f'/etc/cron.{freq}')):
