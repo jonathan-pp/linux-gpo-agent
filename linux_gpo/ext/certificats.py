@@ -92,6 +92,9 @@ class Autorites(Extension):
 
     def apres(self, ctx, changes):
         # aussi après un retrait (autorité supprimée de l’annuaire) : le magasin est reconstruit sans elle
+        if not hasattr(self, 'commande'):       # « retirer-tout » : rien n’a été appliqué avant, mais le magasin doit oublier l’autorité
+            m = magasin()
+            self.commande = m[1] if m else None
         if ctx.simuler or not self.commande or not [p for p in changes if p.endswith('.crt')]:
             return
         r = lancer(self.commande, delai=120)

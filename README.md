@@ -66,9 +66,25 @@ de la GPO, le poste revient à son état d’origine.
 Les formats de Samba (`samba-gpupdate` : sudo, scripts, firewalld, messages, fichiers VGP, GNOME) sont aussi lus :
 un domaine déjà configuré pour `samba-gpupdate` fonctionne tel quel.
 
-## Installation
+## Mettre un poste Linux dans le domaine, en une ligne
 
-Le poste doit être joint au domaine (`realm join exemple.local`, `adcli join` ou `net ads join`).
+```bash
+curl -fsSL https://raw.githubusercontent.com/jonathan-pp/linux-gpo-agent/evolution-2026-12/rejoindre.sh | sudo sh
+```
+
+Le script demande le domaine, le nom du poste, le serveur DNS (facultatif) et un compte qui a le droit d’ajouter un poste, comme Windows. Il installe ce qu’il faut, entre dans le domaine (Windows Server
+ou Samba), installe l’agent et redémarre. On ouvre ensuite une session avec un compte du domaine : `jean` suffit, `jean@exemple.lan` marche aussi, y compris loin du réseau après une première connexion.
+
+- Sans question, pour un déploiement : `--domaine`, `--nom`, `--dns`, `--compte`, `--mdp-fichier`, `--ou`, `--oui`, `--sans-agent`, `--sans-redemarrage`.
+- `rejoindre.sh --quitter` retire le poste du domaine et remet ses réglages d’avant.
+- Si l’entrée échoue, les réglages modifiés (DNS, nom, Kerberos) sont remis.
+- Le mot de passe n’est ni affiché, ni enregistré, ni visible dans la liste des programmes.
+
+Vérifié avec un domaine Samba sur Debian 13, Ubuntu 24.04, Fedora 44, openSUSE Leap 16 et Arch (sans bureau graphique). Pas encore avec un Windows Server.
+
+## Installation de l’agent seul
+
+Le poste doit déjà être dans le domaine (ligne ci-dessus, `realm join exemple.local`, `adcli join` ou `net ads join`).
 
 ```bash
 git clone https://github.com/jonathan-pp/linux-gpo-agent.git

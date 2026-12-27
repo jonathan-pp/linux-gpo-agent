@@ -160,6 +160,7 @@ exit 0
 
 class Vpn(Extension):
     nom = 'vpn'
+    nm = auto = False
 
     def appliquer(self, ctx):
         self.nm = self.auto = False
